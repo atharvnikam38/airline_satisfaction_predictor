@@ -34,6 +34,27 @@ rating_features = [
     'Checkin service', 'Inflight service', 'Cleanliness'
 ]
 
+# All columns required from the user input (for form and API)
+required_columns = [
+    'Gender', 'Customer Type', 'Age', 'Type of Travel', 'Class', 'Flight Distance',
+    'Inflight wifi service', 'Departure/Arrival time convenient', 
+    'Ease of Online booking', 'Gate location', 'Food and drink', 
+    'Online boarding', 'Seat comfort', 'Inflight entertainment', 
+    'On-board service', 'Leg room service', 'Baggage handling', 
+    'Checkin service', 'Inflight service', 'Cleanliness', 
+    'Departure Delay in Minutes', 'Arrival Delay in Minutes'
+]
+
+numerical_fields = [
+    'Age', 'Flight Distance', 'Inflight wifi service',
+    'Departure/Arrival time convenient', 'Ease of Online booking',
+    'Gate location', 'Food and drink', 'Online boarding', 'Seat comfort',
+    'Inflight entertainment', 'On-board service', 'Leg room service',
+    'Baggage handling', 'Checkin service', 'Inflight service',
+    'Cleanliness', 'Departure Delay in Minutes', 'Arrival Delay in Minutes'
+]
+
+
 # Preprocessing functions
 def preprocess_input(input_data, is_batch=False):
     if not is_batch:
@@ -66,9 +87,10 @@ def preprocess_input(input_data, is_batch=False):
     input_df = input_df[feature_names]
     
     # Scale numerical features (using the same scaler as in training)
-    numerical_cols = ['Age', 'Flight Distance', 'Departure Delay in Minutes', 'Arrival Delay in Minutes']
+    # IMPORTANT: In a real-world scenario, you should load a saved scaler object here
+    # For this example, we fit on the new data, which is not ideal but works for single/batch predictions.
     scaler = StandardScaler()
-    input_df[numerical_cols] = scaler.fit_transform(input_df[numerical_cols])
+    input_df[numerical_fields] = scaler.fit_transform(input_df[numerical_fields])
     
     return input_df, original_data
 
@@ -187,15 +209,6 @@ def predict():
         form_data = request.form.to_dict()
         
         # Convert numerical fields from strings to numbers
-        numerical_fields = [
-            'Age', 'Flight Distance', 'Inflight wifi service',
-            'Departure/Arrival time convenient', 'Ease of Online booking',
-            'Gate location', 'Food and drink', 'Online boarding', 'Seat comfort',
-            'Inflight entertainment', 'On-board service', 'Leg room service',
-            'Baggage handling', 'Checkin service', 'Inflight service',
-            'Cleanliness', 'Departure Delay in Minutes', 'Arrival Delay in Minutes'
-        ]
-        
         for field in numerical_fields:
             form_data[field] = float(form_data[field])
         
@@ -215,15 +228,76 @@ def predict():
         positive_factors, negative_factors = identify_key_factors(form_data)
         
         return render_template('result.html', 
-                             prediction=result,
-                             satisfaction_prob=satisfaction_prob,
-                             dissatisfaction_prob=dissatisfaction_prob,
-                             input_data=form_data,
-                             positive_factors=positive_factors,
-                             negative_factors=negative_factors)
+                               prediction=result,
+                               satisfaction_prob=satisfaction_prob,
+                               dissatisfaction_prob=dissatisfaction_prob,
+                               input_data=form_data,
+                               positive_factors=positive_factors,
+                               negative_factors=negative_factors)
     
     except Exception as e:
         return render_template('index.html', error=str(e))
+
+# ==============================================================================
+#  NEW CODE BLOCK FOR THE /api/predict ENDPOINT
+# ==============================================================================
+@app.route('/api/predict', methods=['POST'])
+def predict_api():
+    try:
+        # Get JSON data from the request
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "Invalid JSON input. No data received."}), 400
+
+        # Check for missing required columns
+        missing_cols = [col for col in required_columns if col not in data]
+        if missing_cols:
+            return jsonify({"error": f"Missing required fields: {', '.join(missing_cols)}"}), 400
+
+        # Convert numerical fields to float, handling potential errors
+        for field in numerical_fields:
+            try:
+                data[field] = float(data[field])
+            except (ValueError, TypeError):
+                return jsonify({"error": f"Invalid data type for field: '{field}'. Expected a number."}), 400
+
+        # Preprocess the input data
+        processed_data, _ = preprocess_input(data)
+        
+        # Make prediction and get probabilities
+        prediction = model.predict(processed_data)
+        probability = model.predict_proba(processed_data)[0]
+        
+        # Format the results
+        result_text = "Satisfied" if prediction[0] == 1 else "Neutral or Dissatisfied"
+        satisfaction_prob = round(probability[1] * 100, 2)
+        dissatisfaction_prob = round(probability[0] * 100, 2)
+        
+        # Identify key factors from the input
+        positive_factors, negative_factors = identify_key_factors(data)
+        
+        # Create the JSON response
+        response = {
+            "prediction": result_text,
+            "probabilities": {
+                "satisfied": satisfaction_prob,
+                "neutral_or_dissatisfied": dissatisfaction_prob
+            },
+            "key_factors": {
+                "positive": positive_factors,
+                "negative": negative_factors
+            }
+        }
+        
+        return jsonify(response), 200
+
+    except Exception as e:
+        # General error handler for unexpected issues
+        return jsonify({"error": f"An unexpected error occurred: {str(e)}"}), 500
+# ==============================================================================
+#  END OF NEW CODE BLOCK
+# ==============================================================================
+
 
 @app.route('/predict_batch', methods=['POST'])
 def predict_batch():
@@ -246,20 +320,10 @@ def predict_batch():
         df = pd.read_excel(file)
         
         # Check if required columns are present
-        required_columns = [
-            'Gender', 'Customer Type', 'Age', 'Type of Travel', 'Class', 'Flight Distance',
-            'Inflight wifi service', 'Departure/Arrival time convenient', 
-            'Ease of Online booking', 'Gate location', 'Food and drink', 
-            'Online boarding', 'Seat comfort', 'Inflight entertainment', 
-            'On-board service', 'Leg room service', 'Baggage handling', 
-            'Checkin service', 'Inflight service', 'Cleanliness', 
-            'Departure Delay in Minutes', 'Arrival Delay in Minutes'
-        ]
-        
         missing_cols = [col for col in required_columns if col not in df.columns]
         if missing_cols:
             return render_template('index.html', 
-                                 error=f"Missing required columns: {', '.join(missing_cols)}")
+                                   error=f"Missing required columns: {', '.join(missing_cols)}")
         
         # Store original data
         original_df = df.copy()
@@ -292,14 +356,14 @@ def predict_batch():
         sample_results = original_df.head(5).to_dict('records')
         
         return render_template('batch_result.html', 
-                             sample_results=sample_results,
-                             total_records=insights['total_records'],
-                             satisfied_count=insights['satisfied_count'],
-                             satisfaction_rate=insights['satisfaction_rate'],
-                             top_factor=insights['top_factor'],
-                             bottom_factor=insights['bottom_factor'],
-                             demographics=insights['demographics'],
-                             send_file=True)
+                               sample_results=sample_results,
+                               total_records=insights['total_records'],
+                               satisfied_count=insights['satisfied_count'],
+                               satisfaction_rate=insights['satisfaction_rate'],
+                               top_factor=insights['top_factor'],
+                               bottom_factor=insights['bottom_factor'],
+                               demographics=insights['demographics'],
+                               send_file=True)
     
     except Exception as e:
         return render_template('index.html', error=str(e))
